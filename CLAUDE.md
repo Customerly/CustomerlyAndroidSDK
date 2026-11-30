@@ -24,7 +24,7 @@ Public API and usage examples are documented in `README.md` — consult it for t
 ./gradlew publishAndReleaseToMavenCentral   # publish (CI only; needs signing secrets)
 ```
 
-Toolchain: AGP 8.10.1, Kotlin 1.8.0, `compileSdk`/`targetSdk` 34, `minSdk` 24, Java 8 bytecode. The test files under `app/src/{test,androidTest}` are still the AndroidStudio-generated stubs — there is effectively no test coverage yet.
+Toolchain: AGP 8.10.1, Kotlin 1.8.0, `compileSdk`/`targetSdk` 35, `minSdk` 24, Java 8 bytecode. JVM unit tests cover the JSON mappers and `serializeSettings`; there are no instrumented tests.
 
 ## Architecture
 
@@ -48,8 +48,10 @@ Toolchain: AGP 8.10.1, Kotlin 1.8.0, `compileSdk`/`targetSdk` 34, `minSdk` 24, J
 ## Things to be aware of
 
 - **Versioning is triple-sourced and CI-enforced.** The git tag, `def libraryVersion` in `app/build.gradle`, and the `implementation 'io.customerly:customerlyandroidsdk:X.Y.Z'` line in `README.md` must all match. The `Release` workflow (`.github/workflows/`) runs on a `*.*.*` tag push, fails and auto-bumps the two files if they disagree, then requires a manual re-run. When changing the version, update **all three**.
-- **JS is built by string interpolation.** Method args (event names, messages, attribute values, emails) are spliced directly into `evaluateJavascript` strings with single quotes. A value containing a quote/newline breaks the call — keep this in mind when adding methods, and prefer JSON-encoding for anything user-supplied.
+- **JS is built by string interpolation.** Every argument spliced into an `evaluateJavascript` string goes through `jsString()` (`JSONObject.quote`): new methods must do the same.
 - **Statically-held `Context` and WebView.** `@SuppressLint("StaticFieldLeak")` is intentional (singleton lifetime = app lifetime). `setContext()` destroys and rebuilds the WebView when the host swaps context.
 - **File attachments** rely on the host activity forwarding results — `MessengerActivity` calls `Customerly.handleActivityResult(...)` in `onActivityResult`, which feeds the WebView's `filePathCallback`. The `MANAGE_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` (maxSdk 28) permissions in the manifest exist for this.
-- `WebView.setWebContentsDebuggingEnabled(true)` is currently **always on**, including release builds.
+- `WebView.setWebContentsDebuggingEnabled(true)` runs only in debug builds of the SDK.
+- The storage permissions, `allowFileAccess = true` and opening every link externally were tried as hardening in
+  July 2026 and reverted: they cover file pickers and corner cases. Don't remove them.
 - Model classes use snake_case field names on purpose — they mirror the widget's JSON payloads to keep the manual (de)serializers straightforward.
