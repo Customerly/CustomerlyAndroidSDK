@@ -668,11 +668,16 @@ object Customerly {
     private fun evaluateNow(script: String, resultCallback: ValueCallback<String>? = null) {
         val webView = initializedWebView
         if (webView == null) {
-            logNotInitialized()
+            logIfNotInitialized()
             resultCallback?.onReceiveValue(null)
             return
         }
         webView.evaluateJavascript(onlyInMessengerPage(script), resultCallback)
+    }
+
+    // The WebView is also missing after a crash, until the messenger is opened again.
+    private fun logIfNotInitialized() {
+        if (session.settings == null) logNotInitialized()
     }
 
     private fun logNotInitialized() {
@@ -703,7 +708,7 @@ object Customerly {
 
     fun hide() = runOnMain {
         pendingCalls.dropUiActions()
-        val context = initializedWebView?.context ?: return@runOnMain logNotInitialized()
+        val context = initializedWebView?.context ?: return@runOnMain logIfNotInitialized()
         val intent = Intent(context, MessengerActivity::class.java)
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         intent.putExtra(
@@ -772,7 +777,11 @@ object Customerly {
 
     fun registerLead(email: String, attributes: Map<String, String>? = null) {
         val attributesJson = attributes?.let { JSONObject(it).toString() } ?: "null"
-        runOnMain { reloadIfLoadFailed() }
+        runOnMain {
+            // After a crash there may be no page, and an app can register leads without ever opening the chat.
+            preloadWebView()
+            reloadIfLoadFailed()
+        }
         evaluateJavascript("customerly.registerLead(${jsString(email)}, $attributesJson)")
     }
 
