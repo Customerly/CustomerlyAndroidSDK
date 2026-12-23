@@ -6,39 +6,40 @@ on:
       - "*.*.*"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
-    runs-on: macos-latest
+  # Without the environment, so a wrong tag fails before anyone is asked to approve it.
+  verify:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          # The default also installs 'tools', which recent cmdline-tools no longer ship.
-          packages: 'platform-tools'
-        
-      - name: Extract version from tag
-        id: get_version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
-
-      - name: Get default branch
-        id: get_branch
+      - name: Check that the tag is on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          DEFAULT_BRANCH=$(git remote show origin | grep 'HEAD branch' | cut -d' ' -f5)
-          echo "DEFAULT_BRANCH=$DEFAULT_BRANCH" >> $GITHUB_ENV
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::Run this workflow on a version tag."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
+            echo "::error::The tagged commit is not on $DEFAULT_BRANCH."
+            exit 1
+          fi
 
       - name: Check versions
-        id: check_versions
+        env:
+          VERSION: ${{ github.ref_name }}
         run: |
           BUILD_GRADLE_VERSION=$(grep "def libraryVersion =" app/build.gradle | sed -E 's/.*= "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')
           README_VERSION=$(grep "implementation 'io.customerly:customerlyandroidsdk:" README.md | sed -E 's/.*io.customerly:customerlyandroidsdk:([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
@@ -48,40 +49,31 @@ jobs:
           echo "README version: $README_VERSION"
 
           if [ "$BUILD_GRADLE_VERSION" != "$VERSION" ] || [ "$README_VERSION" != "$VERSION" ]; then
-            echo "versions_mismatch=true" >> $GITHUB_OUTPUT
-            echo "build_gradle_version=$BUILD_GRADLE_VERSION" >> $GITHUB_OUTPUT
-            echo "readme_version=$README_VERSION" >> $GITHUB_OUTPUT
-          else
-            echo "versions_mismatch=false" >> $GITHUB_OUTPUT
+            echo "::error::The versions do not match. Fix them on the default branch, then delete the tag and create it again on the new commit."
+            exit 1
           fi
 
-      - name: Update versions and commit
-        if: steps.check_versions.outputs.versions_mismatch == 'true'
-        run: |
-          # Checkout default branch
-          git checkout $DEFAULT_BRANCH
+  release:
+    needs: verify
+    runs-on: macos-latest
+    environment: maven-central
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-          # Update build.gradle
-          sed -i '' "s/def libraryVersion = \"[0-9]*\.[0-9]*\.[0-9]*\"/def libraryVersion = \"$VERSION\"/" app/build.gradle
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-          # Update README
-          sed -i '' "s/implementation 'io.customerly:customerlyandroidsdk:[0-9]*\.[0-9]*\.[0-9]*'/implementation 'io.customerly:customerlyandroidsdk:$VERSION'/" README.md
-
-          # Commit and push changes
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git add app/build.gradle README.md
-          git commit -m "chore: bump version to $VERSION"
-          git push origin $DEFAULT_BRANCH
-
-          # Move tag to new commit
-          git tag -d $VERSION
-          git tag $VERSION
-          git push origin :refs/tags/$VERSION --force
-          git push origin $VERSION --force
-
-          echo "Versions updated and tag moved. Please run the workflow manually."
-          exit 1
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          # The default also installs 'tools', which recent cmdline-tools no longer ship.
+          packages: 'platform-tools'
 
       - name: Build and publish to Maven Central
         env:
