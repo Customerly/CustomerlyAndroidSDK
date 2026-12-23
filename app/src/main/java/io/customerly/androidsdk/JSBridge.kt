@@ -39,6 +39,15 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
 
     internal fun startPage(): String = UUID.randomUUID().toString().also { pageToken = it }
 
+    internal fun endPage() {
+        pageToken = null
+    }
+
+    // The user may have logged out between the message and its turn on the main thread.
+    private fun onMainIfCurrent(token: String, action: () -> Unit) = Customerly.runOnMain {
+        if (token == pageToken) action()
+    }
+
     internal fun notifyChatClosed() {
         callbacks["onChatClosed"]?.onChatClosed()
     }
@@ -67,7 +76,7 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
 
             when (type) {
                 "onChatClosed" -> {
-                    Customerly.hide()
+                    onMainIfCurrent(token) { Customerly.hide() }
                     callbacks["onChatClosed"]?.onChatClosed()
                 }
 
@@ -90,12 +99,12 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
                 }
 
                 "onMessengerInitialized" -> {
-                    Customerly.runOnMain { if (token == pageToken) Customerly.onMessengerReady() }
+                    onMainIfCurrent(token) { Customerly.onMessengerReady() }
                     callbacks["onMessengerInitialized"]?.onMessengerInitialized()
                 }
 
                 "onMessengerLoadFailed" -> {
-                    Customerly.runOnMain { if (token == pageToken) Customerly.onMessengerLoadFailed() }
+                    onMainIfCurrent(token) { Customerly.onMessengerLoadFailed() }
                     val failure = data?.toMessengerLoadFailure() ?: MessengerLoadFailure()
                     callbacks["onMessengerLoadFailed"]?.onMessengerLoadFailed(failure)
                 }
@@ -118,16 +127,13 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
                     // new one per message. Truncating to Int is safe here because
                     // the deep-link path already treats conversation ids as Int.
                     val notificationId = unreadMessage.conversation_id.toInt()
-                    Customerly.runOnMain {
-                        // The user may have logged out in the meantime.
-                        if (token == pageToken) {
-                            showNotification(
-                                unreadMessage.account_name,
-                                unreadMessage.message,
-                                notificationId,
-                                notificationId
-                            )
-                        }
+                    onMainIfCurrent(token) {
+                        showNotification(
+                            unreadMessage.account_name,
+                            unreadMessage.message,
+                            notificationId,
+                            notificationId
+                        )
                     }
 
                     callbacks["onNewMessageReceived"]?.onNewMessageReceived(unreadMessage)
@@ -159,7 +165,7 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
 
                 "onRealtimeVideoCanceled" -> callbacks["onRealtimeVideoCanceled"]?.onRealtimeVideoCanceled()
                 "onRealtimeVideoReceived" -> {
-                    Customerly.show(safe = true)
+                    onMainIfCurrent(token) { Customerly.show(safe = true) }
 
                     val call = data?.toRealtimeCall() ?: return
                     callbacks["onRealtimeVideoReceived"]?.onRealtimeVideoReceived(call)
@@ -168,7 +174,7 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
                 "onRealtimeVideoRejected" -> callbacks["onRealtimeVideoRejected"]?.onRealtimeVideoRejected()
                 "onSurveyAnswered" -> callbacks["onSurveyAnswered"]?.onSurveyAnswered()
                 "onSurveyPresented" -> {
-                    Customerly.show(withoutNavigation = true, safe = true)
+                    onMainIfCurrent(token) { Customerly.show(withoutNavigation = true, safe = true) }
 
                     val survey = data?.toSurvey() ?: return
                     callbacks["onSurveyPresented"]?.onSurveyPresented(survey)
