@@ -129,6 +129,10 @@ Navigates back in the chat interface.
 Customerly.back()
 ```
 
+#### Links
+
+Links in messages and articles open outside the messenger, in the browser or in the app that handles them. The supported types are `https`, `http`, `mailto`, `tel` and `sms`: links with a custom scheme (e.g. `myapp://`) do not open. To link to a screen of your app, use an `https` link with [App Links](https://developer.android.com/training/app-links).
+
 ### User Management
 
 #### logout
