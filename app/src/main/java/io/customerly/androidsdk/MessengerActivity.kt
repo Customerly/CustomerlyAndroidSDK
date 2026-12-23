@@ -17,16 +17,14 @@ class MessengerActivity : AppCompatActivity() {
     }
 
     companion object {
-        private var isRunning = false
         private var currentInstance: MessengerActivity? = null
 
-        fun isActivityRunning(): Boolean = isRunning
+        fun isActivityRunning(): Boolean = currentInstance?.isFinishing == false
         fun getCurrentInstance(): MessengerActivity? = currentInstance
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        isRunning = true
         currentInstance = this
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -73,8 +71,9 @@ class MessengerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        isRunning = false
-        currentInstance = null
+        if (currentInstance === this) {
+            currentInstance = null
+        }
     }
 
     // The file-attachment flow relies on the classic result API because the

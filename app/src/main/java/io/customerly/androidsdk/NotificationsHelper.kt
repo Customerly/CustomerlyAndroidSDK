@@ -15,6 +15,7 @@ class NotificationsHelper(context: Context) {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val channelId = "customerly_messages"
     private val notificationPermissionRequestCode = 1001
+    private val messageTag = "customerly_message"
 
     init {
         createNotificationChannel()
@@ -50,7 +51,8 @@ class NotificationsHelper(context: Context) {
             putExtra(MessengerActivity.ExtraKey.CONVERSATION_ID.name, conversationId)
         }
         val pendingIntent = PendingIntent.getActivity(
-            context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            // One per conversation: the extras alone don't make two PendingIntents different.
+            context, conversationId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(context, channelId)
@@ -62,7 +64,13 @@ class NotificationsHelper(context: Context) {
             .setContentIntent(pendingIntent)
             .build()
 
-        notificationManager.notify(notificationId, notification)
+        notificationManager.notify(messageTag, notificationId, notification)
+    }
+
+    fun cancelMessageNotifications() {
+        notificationManager.activeNotifications
+            .filter { it.tag == messageTag }
+            .forEach { notificationManager.cancel(it.tag, it.id) }
     }
 
     private fun checkNotificationPermission() {
