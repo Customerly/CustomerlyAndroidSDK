@@ -74,4 +74,17 @@ class SerializeSettingsTest {
         // Round-trips back to exactly the original string.
         assertEquals(nasty, json.getString("name"))
     }
+
+    @Test
+    fun `inline script settings contain no HTML markup and keep their value`() {
+        val name = "<!--<script>"
+        val settings = CustomerlySettings(
+            app_id = "APP", company = CustomerlySettings.Company(company_id = "c1", name = name)
+        )
+
+        val inlined = Customerly.escapeForInlineScript(Customerly.serializeSettings(settings))
+
+        assertFalse(inlined.contains("<"))
+        assertEquals(name, JSONObject(inlined).getJSONObject("company").getString("name"))
+    }
 }
