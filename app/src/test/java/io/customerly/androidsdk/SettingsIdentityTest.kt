@@ -3,6 +3,7 @@ package io.customerly.androidsdk
 import io.customerly.androidsdk.models.CustomerlySettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +32,16 @@ class SettingsIdentityTest {
         val merged = ada.mergedWith(settings(userId = "1").copy(name = "Ada L."))
 
         assertEquals(ada.copy(name = "Ada L."), merged)
+    }
+
+    @Test
+    fun `mergedWith drops the hash of the previous email`() {
+        val newEmail = settings(userId = "1", email = "new@example.com")
+
+        assertNull(ada.mergedWith(newEmail).email_hash)
+        assertEquals("new", ada.mergedWith(newEmail.copy(email_hash = "new")).email_hash)
+        assertEquals("hash", ada.mergedWith(settings(email = "ADA@example.com")).email_hash)
+        assertEquals("hash", ada.mergedWith(settings(userId = "1")).email_hash)
     }
 
     @Test
