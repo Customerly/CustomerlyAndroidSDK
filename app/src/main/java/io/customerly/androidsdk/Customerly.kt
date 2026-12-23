@@ -758,8 +758,17 @@ object Customerly {
                 }
             }
 
-            filePathCallback!!.onReceiveValue(results)
+            filePathCallback!!.onReceiveValue(results?.let(::filterAttachments))
             filePathCallback = null
         }
+    }
+
+    private fun filterAttachments(uris: Array<Uri>): Array<Uri>? {
+        val ctx = context ?: return null
+        val allowed = uris.mapNotNull { AttachmentGuard.checked(ctx, it) }
+        if (allowed.size < uris.size) {
+            CustomerlyLog.w("Skipped attachments that belong to the host app")
+        }
+        return allowed.takeIf { it.isNotEmpty() }?.toTypedArray()
     }
 }
