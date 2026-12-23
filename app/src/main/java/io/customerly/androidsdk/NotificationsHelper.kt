@@ -51,7 +51,8 @@ class NotificationsHelper(context: Context) {
             putExtra(MessengerActivity.ExtraKey.CONVERSATION_ID.name, conversationId)
         }
         val pendingIntent = PendingIntent.getActivity(
-            context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            // One per conversation: the extras alone don't make two PendingIntents different.
+            context, conversationId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(context, channelId)

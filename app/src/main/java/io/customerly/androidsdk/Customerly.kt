@@ -20,20 +20,21 @@ import io.customerly.androidsdk.models.MessengerLoadFailure
 import io.customerly.androidsdk.models.RealtimeCall
 import io.customerly.androidsdk.models.Survey
 import io.customerly.androidsdk.models.UnreadMessage
+import org.json.JSONArray
 import org.json.JSONObject
 import androidx.core.net.toUri
 
 @SuppressLint("StaticFieldLeak")
 object Customerly {
-    private var settings: CustomerlySettings? = null
+    private val session = MessengerSession()
     private var initializedWebView: WebView? = null
     private var jsBridge: JSBridge? = null
     private var context: Context? = null
     private var notificationsHelper: NotificationsHelper? = null
 
     private const val FILE_CHOOSER_RESULT_CODE = 10001
-    private const val MESSENGER_ORIGIN = "https://customerly.io"
-    private const val MESSENGER_PAGE_URL = "$MESSENGER_ORIGIN/"
+    private const val MESSENGER_PAGE_URL = "https://customerly.io/"
+    private const val MESSENGER_PAGE_MARKER = "_customerlySdkPage"
     private const val LAUNCHER_URL = "https://messenger.customerly.io/launcher.js"
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
@@ -42,17 +43,23 @@ object Customerly {
     private const val SESSION_COOKIE_PREFIX = "customerly_"
     private const val SESSION_COOKIE_DOMAIN = "customerly.io"
 
-    // The messenger ignores the calls made before it is initialized: they wait here.
+    // The calls made before the messenger is initialized can be lost: they wait here.
     @Volatile
     private var isMessengerReady = false
-    private val pendingScripts = ArrayDeque<String>()
-    private const val MAX_PENDING_SCRIPTS = 200
+    private val pendingCalls = PendingCalls()
 
     // The messenger never retries a failed start: the page has to be loaded again.
     private var hasLoadFailed = false
 
     private const val RENDERER_RELOAD_INTERVAL_MS = 30_000L
     private var lastRendererReloadAt: Long? = null
+
+    // Some failures are not reported at all: a page that takes longer than this is loaded again.
+    private const val LOAD_TIMEOUT_MS = 30_000L
+    private var pageLoadStartedAt = 0L
+
+    // Not the ES module build (assets/esm): when it fails, the launcher falls back to this one.
+    private val MESSENGER_BUNDLE_URL = Regex("https://messenger\\.customerly\\.io/assets/index-[^/]+\\.js")
 
     // WebStorage has no way to delete the localStorage of one origin: the next page does it.
     private var shouldClearPageStorage = false
@@ -64,12 +71,7 @@ object Customerly {
             this.notificationsHelper = NotificationsHelper(context)
             registerLifecycleCallback(context)
 
-            val current = this.settings
-            if (current == null) {
-                this.settings = settings
-            } else if (settings.isForAnotherUserThan(current) || current.mergedWith(settings) != current) {
-                applySettings(current, settings)
-            }
+            applyChange(session.load(settings, isMessengerReady))
             preloadWebView()
         }
     }
@@ -105,8 +107,10 @@ object Customerly {
         }
     }
 
-    fun setContext(context: Context) {
+    fun setContext(context: Context) = runOnMain {
         saveCookies()
+        // The screen would stay open on the WebView that is about to go.
+        closeMessengerScreen()
         destroyWebView()
 
         this.context = context
@@ -215,7 +219,7 @@ object Customerly {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun preloadWebView() {
-        if (initializedWebView != null || context == null || settings == null) {
+        if (initializedWebView != null || context == null || session.settings == null) {
             return
         }
 
@@ -326,7 +330,17 @@ object Customerly {
             ) {
                 super.onReceivedError(view, request, error)
                 CustomerlyLog.e("WebView error: ${error?.description}")
-                if (view === initializedWebView && request?.url?.toString() == LAUNCHER_URL) {
+                if (view === initializedWebView && isMessengerScript(request?.url?.toString())) {
+                    onMessengerLoadFailed()
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                if (view === initializedWebView && isMessengerScript(request?.url?.toString())) {
+                    CustomerlyLog.e("The messenger answered with status ${errorResponse?.statusCode}")
                     onMessengerLoadFailed()
                 }
             }
@@ -360,8 +374,10 @@ object Customerly {
     }
 
     private fun loadMessengerPage(webView: WebView) {
+        val settings = session.pageSettings()
         isMessengerReady = false
         hasLoadFailed = false
+        pageLoadStartedAt = SystemClock.elapsedRealtime()
         val pageToken = jsBridge!!.startPage()
 
         val settingsJson = serializeSettings(settings!!)
@@ -375,6 +391,8 @@ object Customerly {
                   !function(){var e=window,i=document,t="customerly",n="queue",o="load",r="settings",u=e[t]=e[t]||[];if(u.t){return void u.i("[customerly] SDK already initialized. Snippet included twice.")}u.t=!0;u.loaded=!1;u.o=["event","attribute","update","show","hide","open","close"];u[n]=[];u.i=function(t){e.console&&!u.debug&&console.error&&console.error(t)};u.u=function(e){return function(){var t=Array.prototype.slice.call(arguments);return t.unshift(e),u[n].push(t),u}};u[o]=function(t){u[r]=t||{};if(u.loaded){return void u.i("[customerly] SDK already loaded. Use `customerly.update` to change settings.")}u.loaded=!0;var e=i.createElement("script");e.type="text/javascript",e.async=!0,e.src="$LAUNCHER_URL";var n=i.getElementsByTagName("script")[0];n.parentNode.insertBefore(e,n)};u.o.forEach(function(t){u[t]=u.u(t)})}();
                   
                   (function() {
+                  window.$MESSENGER_PAGE_MARKER = true;
+
                   var native = {
                     postMessage: function(message) { CustomerlyNative.postMessage("$pageToken", message); }
                   };
@@ -502,7 +520,8 @@ object Customerly {
     }
 
     private fun reloadIfLoadFailed() {
-        if (hasLoadFailed) initializedWebView?.let(::loadMessengerPage)
+        val isStuck = !isMessengerReady && SystemClock.elapsedRealtime() - pageLoadStartedAt > LOAD_TIMEOUT_MS
+        if (hasLoadFailed || isStuck) initializedWebView?.let(::loadMessengerPage)
     }
 
     private fun destroyWebView() {
@@ -510,6 +529,7 @@ object Customerly {
         // preloadWebView() is a no-op while a WebView is set: clear it so a new one is created.
         initializedWebView = null
         isMessengerReady = false
+        jsBridge?.endPage()
         filePathCallback = null
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
@@ -537,16 +557,17 @@ object Customerly {
     private fun closeMessengerScreen() {
         if (!MessengerActivity.isActivityRunning()) return
         MessengerActivity.getCurrentInstance()?.finish()
-        jsBridge?.notifyChatClosed()
+        pendingCalls.dropUiActions()
+        // Later, so what the host app does in the callback finds the new state.
+        mainHandler.post { jsBridge?.notifyChatClosed() }
     }
 
     /**
      * Doesn't rely on the page to end the previous session: it may still be loading, or drop
      * the call because of its rate limits.
      */
-    private fun startNewSession(settings: CustomerlySettings) {
-        this.settings = settings
-        pendingScripts.clear()
+    private fun startNewSession() {
+        pendingCalls.clear()
         closeMessengerScreen()
         destroyWebView()
         clearSessionCookies()
@@ -606,10 +627,10 @@ object Customerly {
     }
 
     internal fun isForeignPage(url: String?): Boolean =
-        url != null && URLUtil.isNetworkUrl(url) && !url.startsWith(MESSENGER_PAGE_URL)
+        url != null && URLUtil.isNetworkUrl(url) && url != MESSENGER_PAGE_URL
 
     internal fun onlyInMessengerPage(expression: String): String =
-        "(location.origin === \"$MESSENGER_ORIGIN\" ? ($expression) : null)"
+        "(window.$MESSENGER_PAGE_MARKER ? ($expression) : null)"
 
     internal fun runOnMain(action: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
@@ -619,28 +640,28 @@ object Customerly {
         isMessengerReady = true
         hasLoadFailed = false
         shouldClearPageStorage = false
-        while (pendingScripts.isNotEmpty()) {
-            evaluateNow(pendingScripts.removeFirst())
-        }
+        session.onPageReady()
+        pendingCalls.drain { evaluateNow(it) }
     }
 
     internal fun onMessengerLoadFailed() {
         if (!isMessengerReady) hasLoadFailed = true
     }
 
-    private fun enqueue(script: String) {
-        if (pendingScripts.size >= MAX_PENDING_SCRIPTS) {
-            CustomerlyLog.w("Too many calls while the messenger is not ready: dropping the oldest one")
-            pendingScripts.removeFirst()
+    internal fun isMessengerScript(url: String?): Boolean =
+        url != null && (url == LAUNCHER_URL || MESSENGER_BUNDLE_URL.matches(url))
+
+    private fun enqueue(script: String, isUiAction: Boolean) {
+        if (!pendingCalls.add(script, isUiAction)) {
+            CustomerlyLog.w("Too many calls while the messenger is not ready: dropped the oldest one")
         }
-        pendingScripts.addLast(script)
     }
 
-    private fun evaluateJavascript(script: String) = runOnMain {
+    private fun evaluateJavascript(script: String, isUiAction: Boolean = false) = runOnMain {
         when {
-            settings == null -> logNotInitialized()
+            session.settings == null -> logNotInitialized()
             isMessengerReady -> evaluateNow(script)
-            else -> enqueue(script)
+            else -> enqueue(script, isUiAction)
         }
     }
 
@@ -667,7 +688,7 @@ object Customerly {
         }
 
         reloadIfLoadFailed()
-        evaluateJavascript("customerly.open()")
+        evaluateJavascript("customerly.open()", isUiAction = true)
         // A page that is still loading already starts from the home.
         if (!withoutNavigation && isMessengerReady) {
             evaluateJavascript("_customerly_sdk.navigate('/', true)")
@@ -681,6 +702,7 @@ object Customerly {
     }
 
     fun hide() = runOnMain {
+        pendingCalls.dropUiActions()
         val context = initializedWebView?.context ?: return@runOnMain logNotInitialized()
         val intent = Intent(context, MessengerActivity::class.java)
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -691,8 +713,9 @@ object Customerly {
     }
 
     fun logout() = runOnMain {
-        val current = settings ?: return@runOnMain logNotInitialized()
-        startNewSession(current.withoutIdentity())
+        if (session.settings == null) return@runOnMain logNotInitialized()
+        session.logout()
+        startNewSession()
     }
 
     fun event(name: String) {
@@ -710,34 +733,41 @@ object Customerly {
     }
 
     fun update(settings: CustomerlySettings) = runOnMain {
-        val current = this.settings ?: return@runOnMain logNotInitialized()
-        applySettings(current, settings)
+        if (session.settings == null) return@runOnMain logNotInitialized()
+        applyChange(session.update(settings, isMessengerReady))
     }
 
-    private fun applySettings(current: CustomerlySettings, next: CustomerlySettings) {
-        if (next.isForAnotherUserThan(current)) {
-            startNewSession(current.withoutIdentity().mergedWith(next))
-            return
+    private fun applyChange(change: SettingsChange) {
+        when (change) {
+            SettingsChange.None -> reloadIfLoadFailed()
+            SettingsChange.NewPage -> initializedWebView?.let(::loadMessengerPage)
+            SettingsChange.NewSession -> startNewSession()
+            is SettingsChange.UpdatePage -> evaluateJavascript("customerly.update(${serializeUpdate(change)})")
         }
-
-        this.settings = current.mergedWith(next)
-        reloadIfLoadFailed()
-        evaluateJavascript("customerly.update(${serializeSettings(next)})")
     }
+
+    // The messenger keeps the omitted fields: the ones that must not stay need an explicit value.
+    internal fun serializeUpdate(change: SettingsChange.UpdatePage): String =
+        JSONObject(serializeSettings(change.settings)).apply {
+            if (!has("events")) put("events", JSONArray())
+            if (change.dropsEmailHash) put("email_hash", JSONObject.NULL)
+        }.toString()
 
     fun showNewMessage(message: String) {
         show()
-        evaluateJavascript("customerly.showNewMessage(${jsString(message)})")
+        evaluateJavascript("customerly.showNewMessage(${jsString(message)})", isUiAction = true)
     }
 
     fun sendNewMessage(message: String) {
         show()
-        evaluateJavascript("customerly.sendNewMessage(${jsString(message)})")
+        evaluateJavascript("customerly.sendNewMessage(${jsString(message)})", isUiAction = true)
     }
 
     fun showArticle(collectionSlug: String, articleSlug: String) {
         show()
-        evaluateJavascript("customerly.showArticle(${jsString(collectionSlug)}, ${jsString(articleSlug)})")
+        evaluateJavascript(
+            "customerly.showArticle(${jsString(collectionSlug)}, ${jsString(articleSlug)})", isUiAction = true
+        )
     }
 
     fun registerLead(email: String, attributes: Map<String, String>? = null) {
@@ -752,7 +782,8 @@ object Customerly {
     }
 
     fun navigateToConversation(conversationId: Int) {
-        evaluateJavascript("_customerly_sdk.navigateToConversation($conversationId)")
+        runOnMain { reloadIfLoadFailed() }
+        evaluateJavascript("_customerly_sdk.navigateToConversation($conversationId)", isUiAction = true)
     }
 
     fun getUnreadMessagesCount(resultCallback: ValueCallback<Int>) {
