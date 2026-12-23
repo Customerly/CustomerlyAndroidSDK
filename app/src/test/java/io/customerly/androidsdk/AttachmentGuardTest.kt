@@ -28,6 +28,11 @@ class AttachmentGuardTest {
     }
 
     @Test
+    fun `detects private files written with a different case`() {
+        assertTrue(isPrivate(File(folder.root, "PRIVATE/session.xml")))
+    }
+
+    @Test
     fun `detects private files reached through a symlink`() {
         val target = File(privateRoot, "session.xml").apply { writeText("x") }
         val link = File(sharedRoot, "photo.jpg")

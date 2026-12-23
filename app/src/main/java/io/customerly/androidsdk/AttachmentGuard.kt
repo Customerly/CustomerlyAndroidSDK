@@ -18,11 +18,14 @@ internal object AttachmentGuard {
     }
 
     internal fun isPrivateFile(file: File, roots: List<File>): Boolean = try {
-        val target = file.canonicalFile
-        roots.any { target.startsWith(it.canonicalFile) }
+        val target = file.comparable()
+        roots.any { target.startsWith(it.comparable()) }
     } catch (e: IOException) {
         true
     }
+
+    // Shared storage ignores the case of a path, and the canonical path keeps it as it was given.
+    private fun File.comparable(): File = File(canonicalPath.lowercase())
 
     private fun isOwnProvider(context: Context, uri: Uri): Boolean {
         // The authority can carry a user id prefix, e.g. "10@com.example.provider".
