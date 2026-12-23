@@ -105,6 +105,8 @@ Customerly.update(
 
 Always pass the `user_id` too when you change a user's email: a different `user_id`, or a different `email` without a `user_id`, is another user, so the SDK ends the current session and starts a new one. See [Identity verification](#identity-verification) for `email_hash`.
 
+To track an event together with a login, pass it in `events`: an `event()` called right after the `update()` that logs a user in can reach the messenger before the login does, and be lost.
+
 #### requestNotificationPermissionIfNeeded
 
 Requests notification permissions if not already granted.
@@ -157,16 +159,16 @@ The messenger session is stored on the device and survives app restarts, so **ca
 
 `email_hash` proves that a user is who your app says they are. Pass it every time you identify a user, in `load()` and in `update()`.
 
-It is the HMAC-SHA256 of the user's email, in hexadecimal, signed with the secret key you find in the identity verification settings of the messenger, in your Customerly dashboard. For example, in Node.js:
+It is the HMAC-SHA256 of the user's email, **trimmed and in lowercase**, as a lowercase hexadecimal string, signed with the secret key you find in the identity verification settings of the messenger, in your Customerly dashboard. For example, in Node.js:
 
 ```js
-crypto.createHmac("sha256", SECRET_KEY).update(email).digest("hex")
+crypto.createHmac("sha256", SECRET_KEY).update(email.trim().toLowerCase()).digest("hex")
 ```
 
 - Compute it on your server and send it to the app with the user's profile. **Never put the secret key in the app.**
-- Once every app and website you use Customerly on sends it, turn identity verification on in the dashboard: until then the hash is not enforced.
+- Once every app and website you use Customerly on sends it, turn identity verification on in the dashboard: from then on, a user without a valid hash can't open the messenger.
 
-The SDK logs a warning when a user is identified without `email_hash`.
+The SDK logs a warning when a user is identified without `email_hash`. Identity verification depends on your plan: if yours does not include it, ignore the warning.
 
 #### registerLead
 
