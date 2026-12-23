@@ -52,6 +52,8 @@ Toolchain: AGP 8.10.1, Kotlin 1.8.0, `compileSdk`/`targetSdk` 35, `minSdk` 24, J
 - **Statically-held `Context` and WebView.** `@SuppressLint("StaticFieldLeak")` is intentional (singleton lifetime = app lifetime). `setContext()` destroys and rebuilds the WebView when the host swaps context.
 - **File attachments** rely on the host activity forwarding results — `MessengerActivity` calls `Customerly.handleActivityResult(...)` in `onActivityResult`, which feeds the WebView's `filePathCallback`. The `MANAGE_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` (maxSdk 28) permissions in the manifest exist for this.
 - `WebView.setWebContentsDebuggingEnabled(true)` runs only in debug builds of the SDK.
-- The storage permissions, `allowFileAccess = true` and opening every link externally were tried as hardening in
-  July 2026 and reverted: they cover file pickers and corner cases. Don't remove them.
+- The storage permissions and `allowFileAccess = true` were removed as hardening in July 2026 and restored: they cover
+  file pickers and corner cases. Don't remove them.
+- Links always open outside the WebView, through `openUrlExternally()`. `ExternalLinks` lists the supported schemes:
+  custom ones (`myapp://`, `whatsapp:`…) are blocked on purpose.
 - Model classes use snake_case field names on purpose — they mirror the widget's JSON payloads to keep the manual (de)serializers straightforward.
