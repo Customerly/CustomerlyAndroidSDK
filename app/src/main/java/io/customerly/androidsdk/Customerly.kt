@@ -281,6 +281,13 @@ object Customerly {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 val hrefWebView = WebView(view?.context ?: context!!)
                 hrefWebView.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(
+                        v: WebView?, detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        hrefWebView.destroy()
+                        return true
+                    }
+
                     override fun shouldOverrideUrlLoading(
                         v: WebView?, request: WebResourceRequest?
                     ): Boolean {
@@ -310,6 +317,15 @@ object Customerly {
             ) {
                 super.onReceivedError(view, request, error)
                 CustomerlyLog.e("WebView error: ${error?.description}")
+            }
+
+            // Returning false, the default, makes the system kill the host app.
+            override fun onRenderProcessGone(
+                view: WebView?, detail: RenderProcessGoneDetail?
+            ): Boolean {
+                CustomerlyLog.e("The WebView renderer is gone")
+                if (view === initializedWebView) recoverFromRendererLoss()
+                return true
             }
 
             override fun shouldOverrideUrlLoading(
@@ -484,6 +500,14 @@ object Customerly {
         preloadWebView()
     }
 
+    private fun recoverFromRendererLoss() {
+        val wasReady = isMessengerReady
+        closeMessengerScreen()
+        destroyWebView()
+        // A page that dies while loading could do it forever: the next show() tries again.
+        if (wasReady) preloadWebView()
+    }
+
     private fun closeMessengerScreen() {
         if (!MessengerActivity.isActivityRunning()) return
         MessengerActivity.getCurrentInstance()?.finish()
@@ -570,7 +594,7 @@ object Customerly {
 
     private fun evaluateJavascript(script: String) = runOnMain {
         when {
-            initializedWebView == null -> logNotInitialized()
+            settings == null -> logNotInitialized()
             isMessengerReady -> evaluateNow(script)
             else -> pendingScripts.addLast(script)
         }
@@ -593,6 +617,7 @@ object Customerly {
     // `safe` is retained for source compatibility: every call already runs on the main thread.
     @Suppress("UNUSED_PARAMETER")
     fun show(withoutNavigation: Boolean = false, safe: Boolean = false) = runOnMain {
+        preloadWebView()
         if (initializedWebView == null || context == null) {
             return@runOnMain logNotInitialized()
         }
