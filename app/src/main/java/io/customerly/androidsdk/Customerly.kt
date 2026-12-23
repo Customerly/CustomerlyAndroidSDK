@@ -113,6 +113,9 @@ object Customerly {
         return JSONObject(settingsMap).toString()
     }
     
+    // The settings are parsed by the HTML parser before the JS one: `<` must not reach it.
+    internal fun escapeForInlineScript(json: String): String = json.replace("<", "\\u003c")
+
     private fun getDeviceInfo(): Map<String, String> {
         val context = this.context ?: return emptyMap()
         
@@ -292,7 +295,7 @@ object Customerly {
 
         webView.addJavascriptInterface(jsBridge!!, "CustomerlyNative")
 
-        val settingsJson = serializeSettings(settings!!)
+        val settingsJson = escapeForInlineScript(serializeSettings(settings!!))
 
         val html = """
             <!DOCTYPE html>
