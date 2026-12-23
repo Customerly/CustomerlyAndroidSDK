@@ -95,6 +95,7 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
                 }
 
                 "onMessengerLoadFailed" -> {
+                    Customerly.runOnMain { if (token == pageToken) Customerly.onMessengerLoadFailed() }
                     val failure = data?.toMessengerLoadFailure() ?: MessengerLoadFailure()
                     callbacks["onMessengerLoadFailed"]?.onMessengerLoadFailed(failure)
                 }
