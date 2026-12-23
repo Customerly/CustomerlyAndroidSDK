@@ -5,8 +5,12 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.*
 import io.customerly.androidsdk.models.AttachmentPayload
 import io.customerly.androidsdk.models.CustomerlySettings
@@ -27,7 +31,11 @@ object Customerly {
     private var notificationsHelper: NotificationsHelper? = null
 
     private const val FILE_CHOOSER_RESULT_CODE = 10001
+    private const val MESSENGER_ORIGIN = "https://customerly.io"
+    private const val MESSENGER_PAGE_URL = "$MESSENGER_ORIGIN/"
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     fun load(context: Context, settings: CustomerlySettings) {
         this.settings = settings
@@ -60,9 +68,7 @@ object Customerly {
 
     fun setContext(context: Context) {
         saveCookies()
-        this.initializedWebView?.destroy()
-        // preloadWebView() is a no-op while a WebView is set: clear it so a new one is created.
-        this.initializedWebView = null
+        destroyWebView()
 
         this.context = context
         this.notificationsHelper = NotificationsHelper(context)
@@ -269,6 +275,15 @@ object Customerly {
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (view === initializedWebView && isForeignPage(url)) {
+                    CustomerlyLog.w("The messenger page was replaced: reloading it")
+                    // A WebView can't be destroyed from inside one of its own callbacks.
+                    mainHandler.post { if (view === initializedWebView) restartMessenger() }
+                }
+            }
+
             override fun onReceivedError(
                 view: WebView?, request: WebResourceRequest?, error: WebResourceError?
             ) {
@@ -291,6 +306,7 @@ object Customerly {
         }
 
         webView.addJavascriptInterface(jsBridge!!, "CustomerlyNative")
+        val pageToken = jsBridge!!.startPage()
 
         val settingsJson = serializeSettings(settings!!)
 
@@ -302,125 +318,146 @@ object Customerly {
                 <script>
                   !function(){var e=window,i=document,t="customerly",n="queue",o="load",r="settings",u=e[t]=e[t]||[];if(u.t){return void u.i("[customerly] SDK already initialized. Snippet included twice.")}u.t=!0;u.loaded=!1;u.o=["event","attribute","update","show","hide","open","close"];u[n]=[];u.i=function(t){e.console&&!u.debug&&console.error&&console.error(t)};u.u=function(e){return function(){var t=Array.prototype.slice.call(arguments);return t.unshift(e),u[n].push(t),u}};u[o]=function(t){u[r]=t||{};if(u.loaded){return void u.i("[customerly] SDK already loaded. Use `customerly.update` to change settings.")}u.loaded=!0;var e=i.createElement("script");e.type="text/javascript",e.async=!0,e.src="https://messenger.customerly.io/launcher.js";var n=i.getElementsByTagName("script")[0];n.parentNode.insertBefore(e,n)};u.o.forEach(function(t){u[t]=u.u(t)})}();
                   
+                  (function() {
+                  var native = {
+                    postMessage: function(message) { CustomerlyNative.postMessage("$pageToken", message); }
+                  };
+
                   // Register callbacks
                   customerly.onMessengerInitialized = function() {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onMessengerInitialized"}));
+                    native.postMessage(JSON.stringify({type: "onMessengerInitialized"}));
                   };
                   
                   customerly.onMessengerLoadFailed = function(failure) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onMessengerLoadFailed",
                       data: {status: failure && failure.status, message: failure && failure.message}
                     }));
                   };
                   
                   customerly.onChatClosed = function() {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onChatClosed"}));
+                    native.postMessage(JSON.stringify({type: "onChatClosed"}));
                   };
                   
                   customerly.onChatOpened = function() {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onChatOpened"}));
+                    native.postMessage(JSON.stringify({type: "onChatOpened"}));
                   };
                   
                   customerly.onHelpCenterArticleOpened = function(article) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onHelpCenterArticleOpened",
                       data: article
                     }));
                   };
                   
                   customerly.onLeadGenerated = function(email) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onLeadGenerated",
                       data: {email: email}
                     }));
                   };
                   
                   customerly.onMessageRead = function(conversationId, conversationMessageId) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onMessageRead",
                       data: {conversationId: conversationId, conversationMessageId: conversationMessageId}
                     }));
                   };
                   
                   customerly.onNewConversation = function(message, attachments) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onNewConversation",
                       data: {message: message, attachments: attachments}
                     }));
                   };
                   
                   customerly.onNewMessageReceived = function(message) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onNewMessageReceived",
                       data: message
                     }));
                   };
                   
                   customerly.onNewConversationReceived = function(conversationId) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onNewConversationReceived",
                       data: {conversationId: conversationId}
                     }));
                   };
                   
                   customerly.onProfilingQuestionAnswered = function(attribute, value) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onProfilingQuestionAnswered",
                       data: {attribute: attribute, value: value}
                     }));
                   };
                   
                   customerly.onProfilingQuestionAsked = function(attribute) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onProfilingQuestionAsked",
                       data: {attribute: attribute}
                     }));
                   };
 
                   customerly.onRealtimeVideoAnswered = function(call) {
-                    CustomerlyNative.postMessage(JSON.stringify({
+                    native.postMessage(JSON.stringify({
                       type: "onRealtimeVideoAnswered",
                       data: call
                     }));
                   };
                   
                   customerly.onRealtimeVideoCanceled = function() {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onRealtimeVideoCanceled"}));
+                    native.postMessage(JSON.stringify({type: "onRealtimeVideoCanceled"}));
                   };
                   
                   customerly.onRealtimeVideoReceived = function(call) {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onRealtimeVideoReceived", data: call}));
+                    native.postMessage(JSON.stringify({type: "onRealtimeVideoReceived", data: call}));
                   };
 
                   customerly.onRealtimeVideoRejected = function() {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onRealtimeVideoRejected"}));
+                    native.postMessage(JSON.stringify({type: "onRealtimeVideoRejected"}));
                   };
                   
                   customerly.onSurveyAnswered = function() {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onSurveyAnswered"}));
+                    native.postMessage(JSON.stringify({type: "onSurveyAnswered"}));
                   };
                   
                   customerly.onSurveyPresented = function(survey) {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onSurveyPresented", data: survey}));
+                    native.postMessage(JSON.stringify({type: "onSurveyPresented", data: survey}));
                   };
 
                   customerly.onSurveyRejected = function() {
-                    CustomerlyNative.postMessage(JSON.stringify({type: "onSurveyRejected"}));
+                    native.postMessage(JSON.stringify({type: "onSurveyRejected"}));
                   };
       
                   // Load Customerly Messenger
                   customerly.load($settingsJson);
+                  })();
                 </script>
               </body>
             </html>
         """.trimIndent()
 
         webView.loadDataWithBaseURL(
-            "https://customerly.io/", html, "text/html", "utf-8", null
+            MESSENGER_PAGE_URL, html, "text/html", "utf-8", null
         )
 
         initializedWebView = webView
+    }
+
+    private fun destroyWebView() {
+        val webView = initializedWebView ?: return
+        // preloadWebView() is a no-op while a WebView is set: clear it so a new one is created.
+        initializedWebView = null
+        filePathCallback = null
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.destroy()
+    }
+
+    private fun restartMessenger() {
+        MessengerActivity.getCurrentInstance()?.finish()
+        destroyWebView()
+        preloadWebView()
     }
 
     fun getWebView(): WebView? = initializedWebView
@@ -453,6 +490,12 @@ object Customerly {
         }
     }
 
+    internal fun isForeignPage(url: String?): Boolean =
+        url != null && URLUtil.isNetworkUrl(url) && !url.startsWith(MESSENGER_PAGE_URL)
+
+    internal fun onlyInMessengerPage(expression: String): String =
+        "(location.origin === \"$MESSENGER_ORIGIN\" ? ($expression) : null)"
+
     private fun evaluateJavascript(
         script: String, resultCallback: ValueCallback<String>? = null
     ) {
@@ -465,7 +508,7 @@ object Customerly {
         // evaluateJavascript must be invoked on the WebView's (UI) thread. Always
         // post so these methods are safe to call from any thread.
         webView.post {
-            webView.evaluateJavascript(script, resultCallback)
+            webView.evaluateJavascript(onlyInMessengerPage(script), resultCallback)
         }
     }
 

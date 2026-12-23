@@ -3,6 +3,7 @@ package io.customerly.androidsdk
 import android.webkit.JavascriptInterface
 import io.customerly.androidsdk.models.*
 import org.json.JSONObject
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 interface CustomerlyCallback {
@@ -31,6 +32,13 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
     // Written from the caller's thread, read from the WebView's JavaBridge thread.
     private val callbacks = ConcurrentHashMap<String, CustomerlyCallback>()
 
+    // Known only to the inline script of the current messenger page: the interface is
+    // visible to every frame of the WebView, and it can't tell which one is calling.
+    @Volatile
+    private var pageToken: String? = null
+
+    internal fun startPage(): String = UUID.randomUUID().toString().also { pageToken = it }
+
     fun setCallback(type: String, callback: CustomerlyCallback) {
         callbacks[type] = callback
     }
@@ -45,7 +53,9 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
 
     @Suppress("NAME_SHADOWING")
     @JavascriptInterface
-    fun postMessage(message: String) {
+    fun postMessage(token: String?, message: String?) {
+        if (token == null || token != pageToken || message == null) return
+
         try {
             val json = JSONObject(message)
             val type = json.getString("type")
