@@ -765,7 +765,7 @@ object Customerly {
 
     private fun filterAttachments(uris: Array<Uri>): Array<Uri>? {
         val ctx = context ?: return null
-        val allowed = uris.filter { AttachmentGuard.isAllowed(ctx, it) }
+        val allowed = uris.mapNotNull { AttachmentGuard.checked(ctx, it) }
         if (allowed.size < uris.size) {
             CustomerlyLog.w("Skipped attachments that belong to the host app")
         }

@@ -1,5 +1,6 @@
 package io.customerly.androidsdk
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -15,7 +16,7 @@ class AttachmentGuardTest {
     private val privateRoot by lazy { folder.newFolder("private") }
     private val sharedRoot by lazy { folder.newFolder("shared") }
 
-    private fun isPrivate(file: File) = AttachmentGuard.isPrivateFile(file, listOf(privateRoot))
+    private fun isPrivate(file: File) = AttachmentGuard.sharedFile(file, listOf(privateRoot)) == null
 
     @Test
     fun `detects files inside a private root`() {
@@ -39,6 +40,17 @@ class AttachmentGuardTest {
         Files.createSymbolicLink(link.toPath(), target.toPath())
 
         assertTrue(isPrivate(link))
+    }
+
+    @Test
+    fun `returns the checked path when parent segments follow a symlink`() {
+        val target = File(sharedRoot, "emulated/0").apply { mkdirs() }
+        val link = File(folder.root, "sdcard")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+
+        val checked = AttachmentGuard.sharedFile(File(link, "../private/session.xml"), listOf(privateRoot))
+
+        assertEquals(File(sharedRoot.canonicalFile, "emulated/private/session.xml"), checked)
     }
 
     @Test

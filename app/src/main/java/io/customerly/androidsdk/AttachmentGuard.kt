@@ -11,17 +11,21 @@ internal object AttachmentGuard {
     // Every app's internal storage lives under /data, reachable through several aliases of the same path.
     private val SYSTEM_ROOTS = listOf(File("/data"), File("/proc"))
 
-    fun isAllowed(context: Context, uri: Uri): Boolean = when (uri.scheme?.lowercase()) {
-        ContentResolver.SCHEME_CONTENT -> !isOwnProvider(context, uri)
-        ContentResolver.SCHEME_FILE -> uri.path?.let { !isPrivateFile(File(it), privateRoots(context)) } ?: false
-        else -> false
+    /** The uri to give to the WebView, or null when the file can't be attached. */
+    fun checked(context: Context, uri: Uri): Uri? = when (uri.scheme?.lowercase()) {
+        ContentResolver.SCHEME_CONTENT -> uri.takeUnless { isOwnProvider(context, it) }
+        // The WebView resolves ".." before the symlinks, so the original path could lead it to another file.
+        ContentResolver.SCHEME_FILE ->
+            uri.path?.let { sharedFile(File(it), privateRoots(context)) }?.let(Uri::fromFile)
+        else -> null
     }
 
-    internal fun isPrivateFile(file: File, roots: List<File>): Boolean = try {
+    /** The resolved path of [file], or null when it is inside one of the private [roots]. */
+    internal fun sharedFile(file: File, roots: List<File>): File? = try {
         val target = file.comparable()
-        roots.any { target.startsWith(it.comparable()) }
+        file.canonicalFile.takeUnless { roots.any { root -> target.startsWith(root.comparable()) } }
     } catch (e: IOException) {
-        true
+        null
     }
 
     // Shared storage ignores the case of a path, and the canonical path keeps it as it was given.
@@ -36,6 +40,7 @@ internal object AttachmentGuard {
 
     private fun privateRoots(context: Context): List<File> {
         val externalRoots = context.getExternalFilesDirs(null).mapNotNull { it?.parentFile }
-        return SYSTEM_ROOTS + File(context.applicationInfo.dataDir) + externalRoots
+        val dataRoots = with(context.applicationInfo) { listOfNotNull(dataDir, deviceProtectedDataDir) }.map(::File)
+        return SYSTEM_ROOTS + dataRoots + externalRoots
     }
 }
