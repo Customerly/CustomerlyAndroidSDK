@@ -51,6 +51,9 @@ object Customerly {
     // The messenger never retries a failed start: the page has to be loaded again.
     private var hasLoadFailed = false
 
+    private const val RENDERER_RELOAD_INTERVAL_MS = 30_000L
+    private var lastRendererReloadAt: Long? = null
+
     // Some failures are not reported at all: a page that takes longer than this is loaded again.
     private const val LOAD_TIMEOUT_MS = 30_000L
     private var pageLoadStartedAt = 0L
@@ -291,6 +294,13 @@ object Customerly {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 val hrefWebView = WebView(view?.context ?: context!!)
                 hrefWebView.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(
+                        v: WebView?, detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        hrefWebView.destroy()
+                        return true
+                    }
+
                     override fun shouldOverrideUrlLoading(
                         v: WebView?, request: WebResourceRequest?
                     ): Boolean {
@@ -333,6 +343,15 @@ object Customerly {
                     CustomerlyLog.e("The messenger answered with status ${errorResponse?.statusCode}")
                     onMessengerLoadFailed()
                 }
+            }
+
+            // Returning false, the default, makes the system kill the host app.
+            override fun onRenderProcessGone(
+                view: WebView?, detail: RenderProcessGoneDetail?
+            ): Boolean {
+                CustomerlyLog.e("The WebView renderer is gone")
+                if (view === initializedWebView) recoverFromRendererLoss()
+                return true
             }
 
             override fun shouldOverrideUrlLoading(
@@ -522,6 +541,19 @@ object Customerly {
         preloadWebView()
     }
 
+    private fun recoverFromRendererLoss() {
+        val wasReady = isMessengerReady
+        closeMessengerScreen()
+        destroyWebView()
+
+        // A page that keeps dying would be reloaded forever: the next show() tries again.
+        val now = SystemClock.elapsedRealtime()
+        val hasJustReloaded = lastRendererReloadAt?.let { now - it < RENDERER_RELOAD_INTERVAL_MS } ?: false
+        if (!wasReady || hasJustReloaded) return
+        lastRendererReloadAt = now
+        preloadWebView()
+    }
+
     private fun closeMessengerScreen() {
         if (!MessengerActivity.isActivityRunning()) return
         MessengerActivity.getCurrentInstance()?.finish()
@@ -560,6 +592,11 @@ object Customerly {
     }
 
     fun getWebView(): WebView? = initializedWebView
+
+    internal fun getOrCreateWebView(): WebView? {
+        preloadWebView()
+        return initializedWebView
+    }
 
     private fun saveCookies() {
         if (initializedWebView == null || context == null) {
@@ -622,7 +659,7 @@ object Customerly {
 
     private fun evaluateJavascript(script: String, isUiAction: Boolean = false) = runOnMain {
         when {
-            initializedWebView == null -> logNotInitialized()
+            session.settings == null -> logNotInitialized()
             isMessengerReady -> evaluateNow(script)
             else -> enqueue(script, isUiAction)
         }
@@ -631,11 +668,16 @@ object Customerly {
     private fun evaluateNow(script: String, resultCallback: ValueCallback<String>? = null) {
         val webView = initializedWebView
         if (webView == null) {
-            logNotInitialized()
+            logIfNotInitialized()
             resultCallback?.onReceiveValue(null)
             return
         }
         webView.evaluateJavascript(onlyInMessengerPage(script), resultCallback)
+    }
+
+    // The WebView is also missing after a crash, until the messenger is opened again.
+    private fun logIfNotInitialized() {
+        if (session.settings == null) logNotInitialized()
     }
 
     private fun logNotInitialized() {
@@ -645,6 +687,7 @@ object Customerly {
     // `safe` is retained for source compatibility: every call already runs on the main thread.
     @Suppress("UNUSED_PARAMETER")
     fun show(withoutNavigation: Boolean = false, safe: Boolean = false) = runOnMain {
+        preloadWebView()
         if (initializedWebView == null || context == null) {
             return@runOnMain logNotInitialized()
         }
@@ -665,7 +708,7 @@ object Customerly {
 
     fun hide() = runOnMain {
         pendingCalls.dropUiActions()
-        val context = initializedWebView?.context ?: return@runOnMain logNotInitialized()
+        val context = initializedWebView?.context ?: return@runOnMain logIfNotInitialized()
         val intent = Intent(context, MessengerActivity::class.java)
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         intent.putExtra(
@@ -734,7 +777,11 @@ object Customerly {
 
     fun registerLead(email: String, attributes: Map<String, String>? = null) {
         val attributesJson = attributes?.let { JSONObject(it).toString() } ?: "null"
-        runOnMain { reloadIfLoadFailed() }
+        runOnMain {
+            // After a crash there may be no page, and an app can register leads without ever opening the chat.
+            preloadWebView()
+            reloadIfLoadFailed()
+        }
         evaluateJavascript("customerly.registerLead(${jsString(email)}, $attributesJson)")
     }
 
