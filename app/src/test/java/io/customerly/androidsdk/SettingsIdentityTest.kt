@@ -64,4 +64,14 @@ class SettingsIdentityTest {
         assertFalse(anonymous.isForAnotherUserThan(ada))
         assertFalse(settings(userId = " ").isForAnotherUserThan(ada))
     }
+
+    @Test
+    fun `only an identity without a hash is unverified`() {
+        assertTrue(settings(userId = "1").isIdentityUnverified())
+        assertTrue(settings(email = "ada@example.com").copy(email_hash = " ").isIdentityUnverified())
+        assertFalse(ada.isIdentityUnverified())
+        assertFalse(anonymous.isIdentityUnverified())
+        assertFalse(ada.mergedWith(settings(userId = "1")).isIdentityUnverified())
+        assertTrue(ada.mergedWith(settings(userId = "1", email = "new@example.com")).isIdentityUnverified())
+    }
 }

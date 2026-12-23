@@ -50,6 +50,8 @@ class MainActivity : AppCompatActivity() {
                     app_id = "YOUR_APP_ID",
                     user_id = "123",
                     email = "user@example.com",
+                    // Computed by your server, never in the app: see "Identity verification" in the README.
+                    email_hash = "EMAIL_HASH_FROM_YOUR_SERVER",
                     name = "John Doe",
                 )
             )

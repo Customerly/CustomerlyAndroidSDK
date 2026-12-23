@@ -69,6 +69,7 @@ object Customerly {
             registerLifecycleCallback(context)
 
             applyChange(session.load(settings, isMessengerReady))
+            warnIfUnverified(settings)
             preloadWebView()
         }
     }
@@ -697,6 +698,14 @@ object Customerly {
     fun update(settings: CustomerlySettings) = runOnMain {
         if (session.settings == null) return@runOnMain logNotInitialized()
         applyChange(session.update(settings, isMessengerReady))
+        warnIfUnverified(settings)
+    }
+
+    // `given` may leave out a hash that the current settings already have.
+    private fun warnIfUnverified(given: CustomerlySettings) {
+        if (given.isIdentified() && session.settings?.isIdentityUnverified() == true) {
+            CustomerlyLog.w("User identified without email_hash. See \"Identity verification\" in the README.")
+        }
     }
 
     private fun applyChange(change: SettingsChange) {
