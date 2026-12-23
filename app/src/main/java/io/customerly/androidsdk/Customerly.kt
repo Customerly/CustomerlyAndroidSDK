@@ -55,7 +55,6 @@ object Customerly {
 
     fun load(context: Context, settings: CustomerlySettings) {
         createBridge()
-        warnIfUnverified(settings)
         runOnMain {
             this.context = context
             this.notificationsHelper = NotificationsHelper(context)
@@ -67,6 +66,7 @@ object Customerly {
             } else if (settings.isForAnotherUserThan(current) || current.mergedWith(settings) != current) {
                 applySettings(current, settings)
             }
+            warnIfUnverified(settings)
             preloadWebView()
         }
     }
@@ -673,12 +673,13 @@ object Customerly {
 
     fun update(settings: CustomerlySettings) = runOnMain {
         val current = this.settings ?: return@runOnMain logNotInitialized()
-        warnIfUnverified(settings)
         applySettings(current, settings)
+        warnIfUnverified(settings)
     }
 
-    private fun warnIfUnverified(settings: CustomerlySettings) {
-        if (settings.isIdentityUnverified()) {
+    // `given` may leave out a hash that the current settings already have.
+    private fun warnIfUnverified(given: CustomerlySettings) {
+        if (given.isIdentified() && settings?.isIdentityUnverified() == true) {
             CustomerlyLog.w("User identified without email_hash. See \"Identity verification\" in the README.")
         }
     }

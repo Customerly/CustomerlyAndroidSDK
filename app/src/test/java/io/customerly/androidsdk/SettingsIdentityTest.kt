@@ -71,5 +71,7 @@ class SettingsIdentityTest {
         assertTrue(settings(email = "ada@example.com").copy(email_hash = " ").isIdentityUnverified())
         assertFalse(ada.isIdentityUnverified())
         assertFalse(anonymous.isIdentityUnverified())
+        assertFalse(ada.mergedWith(settings(userId = "1")).isIdentityUnverified())
+        assertTrue(ada.mergedWith(settings(userId = "1", email = "new@example.com")).isIdentityUnverified())
     }
 }

@@ -151,6 +151,8 @@ Customerly.logout()
 
 The messenger session is stored on the device and survives app restarts, so **call `logout()`, after `load()`, every time a user signs out of your app**. Calling `load()` or `update()` without a `user_id` and an `email` does not log the user out.
 
+`logout()` stops the current session at once: an `event()` or `attribute()` called right before it may not be sent.
+
 #### Identity verification
 
 `email_hash` proves that a user is who your app says they are. Pass it every time you identify a user, in `load()` and in `update()`.

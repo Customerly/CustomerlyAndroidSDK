@@ -53,7 +53,10 @@ private fun CustomerlySettings.hasNewEmail(current: CustomerlySettings): Boolean
     return !email.equals(current.email.normalized(), ignoreCase = true)
 }
 
+internal fun CustomerlySettings.isIdentified(): Boolean =
+    user_id.normalized() != null || email.normalized() != null
+
 internal fun CustomerlySettings.isIdentityUnverified(): Boolean =
-    (user_id.normalized() != null || email.normalized() != null) && email_hash.normalized() == null
+    isIdentified() && email_hash.normalized() == null
 
 private fun String?.normalized(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
