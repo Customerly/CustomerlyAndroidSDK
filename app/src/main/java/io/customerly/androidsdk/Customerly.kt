@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.*
 import io.customerly.androidsdk.models.AttachmentPayload
@@ -49,6 +50,9 @@ object Customerly {
 
     // The messenger never retries a failed start: the page has to be loaded again.
     private var hasLoadFailed = false
+
+    private const val RENDERER_RELOAD_INTERVAL_MS = 30_000L
+    private var lastRendererReloadAt: Long? = null
 
     // WebStorage has no way to delete the localStorage of one origin: the next page does it.
     private var shouldClearPageStorage = false
@@ -521,8 +525,13 @@ object Customerly {
         val wasReady = isMessengerReady
         closeMessengerScreen()
         destroyWebView()
-        // A page that dies while loading could do it forever: the next show() tries again.
-        if (wasReady) preloadWebView()
+
+        // A page that keeps dying would be reloaded forever: the next show() tries again.
+        val now = SystemClock.elapsedRealtime()
+        val hasJustReloaded = lastRendererReloadAt?.let { now - it < RENDERER_RELOAD_INTERVAL_MS } ?: false
+        if (!wasReady || hasJustReloaded) return
+        lastRendererReloadAt = now
+        preloadWebView()
     }
 
     private fun closeMessengerScreen() {
@@ -562,6 +571,11 @@ object Customerly {
     }
 
     fun getWebView(): WebView? = initializedWebView
+
+    internal fun getOrCreateWebView(): WebView? {
+        preloadWebView()
+        return initializedWebView
+    }
 
     private fun saveCookies() {
         if (initializedWebView == null || context == null) {

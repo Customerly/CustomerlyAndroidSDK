@@ -50,7 +50,7 @@ class MessengerActivity : AppCompatActivity() {
             )
         }
 
-        val webView = Customerly.getWebView()
+        val webView = Customerly.getOrCreateWebView()
         if (webView != null) {
             // Remove from previous parent to avoid crash
             (webView.parent as? ViewGroup)?.removeView(webView)
