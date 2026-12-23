@@ -33,6 +33,7 @@ object Customerly {
     private const val FILE_CHOOSER_RESULT_CODE = 10001
     private const val MESSENGER_ORIGIN = "https://customerly.io"
     private const val MESSENGER_PAGE_URL = "$MESSENGER_ORIGIN/"
+    private const val LAUNCHER_URL = "https://messenger.customerly.io/launcher.js"
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -44,6 +45,10 @@ object Customerly {
     @Volatile
     private var isMessengerReady = false
     private val pendingScripts = ArrayDeque<String>()
+    private const val MAX_PENDING_SCRIPTS = 200
+
+    // The messenger never retries a failed start: the page has to be loaded again.
+    private var hasLoadFailed = false
 
     // WebStorage has no way to delete the localStorage of one origin: the next page does it.
     private var shouldClearPageStorage = false
@@ -317,6 +322,9 @@ object Customerly {
             ) {
                 super.onReceivedError(view, request, error)
                 CustomerlyLog.e("WebView error: ${error?.description}")
+                if (view === initializedWebView && request?.url?.toString() == LAUNCHER_URL) {
+                    onMessengerLoadFailed()
+                }
             }
 
             // Returning false, the default, makes the system kill the host app.
@@ -343,6 +351,13 @@ object Customerly {
         }
 
         webView.addJavascriptInterface(jsBridge!!, "CustomerlyNative")
+        loadMessengerPage(webView)
+        initializedWebView = webView
+    }
+
+    private fun loadMessengerPage(webView: WebView) {
+        isMessengerReady = false
+        hasLoadFailed = false
         val pageToken = jsBridge!!.startPage()
 
         val settingsJson = serializeSettings(settings!!)
@@ -353,7 +368,7 @@ object Customerly {
               <head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
               <body>
                 <script>
-                  !function(){var e=window,i=document,t="customerly",n="queue",o="load",r="settings",u=e[t]=e[t]||[];if(u.t){return void u.i("[customerly] SDK already initialized. Snippet included twice.")}u.t=!0;u.loaded=!1;u.o=["event","attribute","update","show","hide","open","close"];u[n]=[];u.i=function(t){e.console&&!u.debug&&console.error&&console.error(t)};u.u=function(e){return function(){var t=Array.prototype.slice.call(arguments);return t.unshift(e),u[n].push(t),u}};u[o]=function(t){u[r]=t||{};if(u.loaded){return void u.i("[customerly] SDK already loaded. Use `customerly.update` to change settings.")}u.loaded=!0;var e=i.createElement("script");e.type="text/javascript",e.async=!0,e.src="https://messenger.customerly.io/launcher.js";var n=i.getElementsByTagName("script")[0];n.parentNode.insertBefore(e,n)};u.o.forEach(function(t){u[t]=u.u(t)})}();
+                  !function(){var e=window,i=document,t="customerly",n="queue",o="load",r="settings",u=e[t]=e[t]||[];if(u.t){return void u.i("[customerly] SDK already initialized. Snippet included twice.")}u.t=!0;u.loaded=!1;u.o=["event","attribute","update","show","hide","open","close"];u[n]=[];u.i=function(t){e.console&&!u.debug&&console.error&&console.error(t)};u.u=function(e){return function(){var t=Array.prototype.slice.call(arguments);return t.unshift(e),u[n].push(t),u}};u[o]=function(t){u[r]=t||{};if(u.loaded){return void u.i("[customerly] SDK already loaded. Use `customerly.update` to change settings.")}u.loaded=!0;var e=i.createElement("script");e.type="text/javascript",e.async=!0,e.src="$LAUNCHER_URL";var n=i.getElementsByTagName("script")[0];n.parentNode.insertBefore(e,n)};u.o.forEach(function(t){u[t]=u.u(t)})}();
                   
                   (function() {
                   var native = {
@@ -480,15 +495,17 @@ object Customerly {
         webView.loadDataWithBaseURL(
             MESSENGER_PAGE_URL, html, "text/html", "utf-8", null
         )
+    }
 
-        isMessengerReady = false
-        initializedWebView = webView
+    private fun reloadIfLoadFailed() {
+        if (hasLoadFailed) initializedWebView?.let(::loadMessengerPage)
     }
 
     private fun destroyWebView() {
         val webView = initializedWebView ?: return
         // preloadWebView() is a no-op while a WebView is set: clear it so a new one is created.
         initializedWebView = null
+        isMessengerReady = false
         filePathCallback = null
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
@@ -586,17 +603,30 @@ object Customerly {
 
     internal fun onMessengerReady() {
         isMessengerReady = true
+        hasLoadFailed = false
         shouldClearPageStorage = false
         while (pendingScripts.isNotEmpty()) {
             evaluateNow(pendingScripts.removeFirst())
         }
     }
 
+    internal fun onMessengerLoadFailed() {
+        if (!isMessengerReady) hasLoadFailed = true
+    }
+
+    private fun enqueue(script: String) {
+        if (pendingScripts.size >= MAX_PENDING_SCRIPTS) {
+            CustomerlyLog.w("Too many calls while the messenger is not ready: dropping the oldest one")
+            pendingScripts.removeFirst()
+        }
+        pendingScripts.addLast(script)
+    }
+
     private fun evaluateJavascript(script: String) = runOnMain {
         when {
             settings == null -> logNotInitialized()
             isMessengerReady -> evaluateNow(script)
-            else -> pendingScripts.addLast(script)
+            else -> enqueue(script)
         }
     }
 
@@ -622,6 +652,7 @@ object Customerly {
             return@runOnMain logNotInitialized()
         }
 
+        reloadIfLoadFailed()
         evaluateJavascript("customerly.open()")
         // A page that is still loading already starts from the home.
         if (!withoutNavigation && isMessengerReady) {
@@ -676,6 +707,7 @@ object Customerly {
         }
 
         this.settings = current.mergedWith(next)
+        reloadIfLoadFailed()
         evaluateJavascript("customerly.update(${serializeSettings(next)})")
     }
 
@@ -696,6 +728,7 @@ object Customerly {
 
     fun registerLead(email: String, attributes: Map<String, String>? = null) {
         val attributesJson = attributes?.let { JSONObject(it).toString() } ?: "null"
+        runOnMain { reloadIfLoadFailed() }
         evaluateJavascript("customerly.registerLead(${jsString(email)}, $attributesJson)")
     }
 

@@ -12,7 +12,10 @@ internal fun CustomerlySettings.withoutIdentity(): CustomerlySettings = copy(
     company = null
 )
 
-/** Same rule as `customerly.update()` in the messenger: the omitted fields keep their value. */
+/**
+ * Same rule as `customerly.update()` in the messenger: the omitted fields keep their value. Only
+ * `email_hash` doesn't outlive the email it signs.
+ */
 internal fun CustomerlySettings.mergedWith(next: CustomerlySettings): CustomerlySettings =
     CustomerlySettings(
         app_id = next.app_id,
@@ -23,7 +26,7 @@ internal fun CustomerlySettings.mergedWith(next: CustomerlySettings): Customerly
         user_id = next.user_id ?: user_id,
         name = next.name ?: name,
         email = next.email ?: email,
-        email_hash = next.email_hash ?: email_hash,
+        email_hash = next.email_hash ?: email_hash.takeUnless { next.hasNewEmail(this) },
         events = next.events ?: events,
         last_page_viewed = next.last_page_viewed ?: last_page_viewed,
         force_lead = next.force_lead ?: force_lead,
@@ -42,9 +45,12 @@ internal fun CustomerlySettings.isForAnotherUserThan(current: CustomerlySettings
     val currentUserId = current.user_id.normalized()
     if (userId != null && currentUserId != null) return userId != currentUserId
 
-    val email = email.normalized()
-    val currentEmail = current.email.normalized()
-    return email != null && currentEmail != null && !email.equals(currentEmail, ignoreCase = true)
+    return current.email.normalized() != null && hasNewEmail(current)
+}
+
+private fun CustomerlySettings.hasNewEmail(current: CustomerlySettings): Boolean {
+    val email = email.normalized() ?: return false
+    return !email.equals(current.email.normalized(), ignoreCase = true)
 }
 
 private fun String?.normalized(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
