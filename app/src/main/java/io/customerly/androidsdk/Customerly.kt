@@ -31,8 +31,8 @@ object Customerly {
     private var notificationsHelper: NotificationsHelper? = null
 
     private const val FILE_CHOOSER_RESULT_CODE = 10001
-    private const val MESSENGER_ORIGIN = "https://customerly.io"
-    private const val MESSENGER_PAGE_URL = "$MESSENGER_ORIGIN/"
+    private const val MESSENGER_PAGE_URL = "https://customerly.io/"
+    private const val MESSENGER_PAGE_MARKER = "_customerlySdkPage"
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -68,6 +68,8 @@ object Customerly {
 
     fun setContext(context: Context) {
         saveCookies()
+        // The screen would stay open on the WebView that is about to go.
+        MessengerActivity.getCurrentInstance()?.finish()
         destroyWebView()
 
         this.context = context
@@ -319,6 +321,8 @@ object Customerly {
                   !function(){var e=window,i=document,t="customerly",n="queue",o="load",r="settings",u=e[t]=e[t]||[];if(u.t){return void u.i("[customerly] SDK already initialized. Snippet included twice.")}u.t=!0;u.loaded=!1;u.o=["event","attribute","update","show","hide","open","close"];u[n]=[];u.i=function(t){e.console&&!u.debug&&console.error&&console.error(t)};u.u=function(e){return function(){var t=Array.prototype.slice.call(arguments);return t.unshift(e),u[n].push(t),u}};u[o]=function(t){u[r]=t||{};if(u.loaded){return void u.i("[customerly] SDK already loaded. Use `customerly.update` to change settings.")}u.loaded=!0;var e=i.createElement("script");e.type="text/javascript",e.async=!0,e.src="https://messenger.customerly.io/launcher.js";var n=i.getElementsByTagName("script")[0];n.parentNode.insertBefore(e,n)};u.o.forEach(function(t){u[t]=u.u(t)})}();
                   
                   (function() {
+                  window.$MESSENGER_PAGE_MARKER = true;
+
                   var native = {
                     postMessage: function(message) { CustomerlyNative.postMessage("$pageToken", message); }
                   };
@@ -491,10 +495,10 @@ object Customerly {
     }
 
     internal fun isForeignPage(url: String?): Boolean =
-        url != null && URLUtil.isNetworkUrl(url) && !url.startsWith(MESSENGER_PAGE_URL)
+        url != null && URLUtil.isNetworkUrl(url) && url != MESSENGER_PAGE_URL
 
     internal fun onlyInMessengerPage(expression: String): String =
-        "(location.origin === \"$MESSENGER_ORIGIN\" ? ($expression) : null)"
+        "(window.$MESSENGER_PAGE_MARKER ? ($expression) : null)"
 
     private fun evaluateJavascript(
         script: String, resultCallback: ValueCallback<String>? = null
