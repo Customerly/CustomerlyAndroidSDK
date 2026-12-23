@@ -257,7 +257,7 @@ object Customerly {
                     override fun shouldOverrideUrlLoading(
                         v: WebView?, request: WebResourceRequest?
                     ): Boolean {
-                        request?.url?.toString()?.let { openUrlExternally(it) }
+                        request?.url?.let { openUrlExternally(it, isUserGesture) }
                         hrefWebView.destroy()
                         return true
                     }
@@ -279,14 +279,9 @@ object Customerly {
             override fun shouldOverrideUrlLoading(
                 view: WebView?, request: WebResourceRequest?
             ): Boolean {
-                val url = request?.url?.toString()
-                if (url != null) {
-                    val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    context?.startActivity(intent)
-                    return true
-                }
-                return false
+                val url = request?.url ?: return false
+                openUrlExternally(url, request.hasGesture())
+                return true
             }
         }
 
@@ -442,10 +437,16 @@ object Customerly {
      */
     private fun jsString(value: String): String = JSONObject.quote(value)
 
-    private fun openUrlExternally(url: String) {
+    private fun openUrlExternally(url: Uri, hasUserGesture: Boolean) {
         val ctx = context ?: return
+        if (!ExternalLinks.canOpen(url.scheme, hasUserGesture)) {
+            CustomerlyLog.w("Link not opened: scheme \"${url.scheme}\" is not supported or needs a tap")
+            return
+        }
+
         try {
-            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
+            val intent = Intent(Intent.ACTION_VIEW, url.normalizeScheme())
+            intent.addCategory(Intent.CATEGORY_BROWSABLE)
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
             ctx.startActivity(intent)
         } catch (e: Exception) {
