@@ -329,7 +329,9 @@ To release a new version of the SDK, you need to:
 2. Update the version in the `README.md` file
 3. Push the changes to the default branch (`master`)
 4. Create a new tag with the version number, without a `v` prefix (e.g. `1.0.0`)
-5. The GitHub Actions workflow will build the SDK and release it to Maven Central
+5. Approve the run of the `Release` workflow: it builds the SDK and releases it to Maven Central
+
+The workflow fails if the tag is not on `master` or if the three versions do not match. In that case fix the versions on `master`, delete the tag and create it again.
 
 ## License
 

@@ -47,7 +47,7 @@ Toolchain: AGP 8.10.1, Kotlin 1.8.0, `compileSdk`/`targetSdk` 35, `minSdk` 24, J
 
 ## Things to be aware of
 
-- **Versioning is triple-sourced and CI-enforced.** The git tag, `def libraryVersion` in `app/build.gradle`, and the `implementation 'io.customerly:customerlyandroidsdk:X.Y.Z'` line in `README.md` must all match. The `Release` workflow (`.github/workflows/`) runs on a `*.*.*` tag push, fails and auto-bumps the two files if they disagree, then requires a manual re-run. When changing the version, update **all three**.
+- **Versioning is triple-sourced and CI-enforced.** The git tag, `def libraryVersion` in `app/build.gradle`, and the `implementation 'io.customerly:customerlyandroidsdk:X.Y.Z'` line in `README.md` must all match. The `Release` workflow (`.github/workflows/`) runs on a `*.*.*` tag push and fails if they disagree or if the tag is not on `master`; publishing waits for an approval on the `maven-central` environment. When changing the version, update **all three**.
 - **JS is built by string interpolation.** Every argument spliced into an `evaluateJavascript` string goes through `jsString()` (`JSONObject.quote`): new methods must do the same.
 - **Statically-held `Context` and WebView.** `@SuppressLint("StaticFieldLeak")` is intentional (singleton lifetime = app lifetime). `setContext()` destroys and rebuilds the WebView when the host swaps context.
 - **File attachments** rely on the host activity forwarding results — `MessengerActivity` calls `Customerly.handleActivityResult(...)` in `onActivityResult`, which feeds the WebView's `filePathCallback`. The `MANAGE_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` (maxSdk 28) permissions in the manifest exist for this.
