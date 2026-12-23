@@ -12,6 +12,13 @@ internal fun CustomerlySettings.withoutIdentity(): CustomerlySettings = copy(
     company = null
 )
 
+/** Host apps pass `""` for a missing value: it must not replace the identity already set. */
+internal fun CustomerlySettings.withoutBlankIdentity(): CustomerlySettings = copy(
+    user_id = user_id?.takeIf { it.isNotBlank() },
+    email = email?.takeIf { it.isNotBlank() },
+    email_hash = email_hash?.takeIf { it.isNotBlank() }
+)
+
 /**
  * Same rule as `customerly.update()` in the messenger: the omitted fields keep their value. Only
  * `email_hash` doesn't outlive the email it signs.

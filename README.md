@@ -230,6 +230,8 @@ Sets a custom attribute for the current user.
 Customerly.attribute(name = "attribute_name", value = "attribute_value")
 ```
 
+The messenger accepts short bursts: up to 30 `event()` and 10 `attribute()` calls in a row, 40 calls in total. What exceeds them is dropped, so pass many attributes together in the settings of `load()` or `update()`. The calls made before the messenger is ready wait in a queue of 40.
+
 ### Message Counts
 
 #### getUnreadMessagesCount
