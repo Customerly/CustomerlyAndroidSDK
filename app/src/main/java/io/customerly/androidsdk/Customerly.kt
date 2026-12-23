@@ -50,6 +50,7 @@ object Customerly {
 
     fun load(context: Context, settings: CustomerlySettings) {
         createBridge()
+        warnIfUnverified(settings)
         runOnMain {
             this.context = context
             this.notificationsHelper = NotificationsHelper(context)
@@ -641,7 +642,14 @@ object Customerly {
 
     fun update(settings: CustomerlySettings) = runOnMain {
         val current = this.settings ?: return@runOnMain logNotInitialized()
+        warnIfUnverified(settings)
         applySettings(current, settings)
+    }
+
+    private fun warnIfUnverified(settings: CustomerlySettings) {
+        if (settings.isIdentityUnverified()) {
+            CustomerlyLog.w("User identified without email_hash. See \"Identity verification\" in the README.")
+        }
     }
 
     private fun applySettings(current: CustomerlySettings, next: CustomerlySettings) {

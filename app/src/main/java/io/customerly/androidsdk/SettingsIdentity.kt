@@ -47,4 +47,7 @@ internal fun CustomerlySettings.isForAnotherUserThan(current: CustomerlySettings
     return email != null && currentEmail != null && !email.equals(currentEmail, ignoreCase = true)
 }
 
+internal fun CustomerlySettings.isIdentityUnverified(): Boolean =
+    (user_id.normalized() != null || email.normalized() != null) && email_hash.normalized() == null
+
 private fun String?.normalized(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
