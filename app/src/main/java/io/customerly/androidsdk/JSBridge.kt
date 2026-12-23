@@ -39,6 +39,10 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
 
     internal fun startPage(): String = UUID.randomUUID().toString().also { pageToken = it }
 
+    internal fun notifyChatClosed() {
+        callbacks["onChatClosed"]?.onChatClosed()
+    }
+
     fun setCallback(type: String, callback: CustomerlyCallback) {
         callbacks[type] = callback
     }
@@ -85,7 +89,10 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
                     callbacks["onMessageRead"]?.onMessageRead(conversationId, conversationMessageId)
                 }
 
-                "onMessengerInitialized" -> callbacks["onMessengerInitialized"]?.onMessengerInitialized()
+                "onMessengerInitialized" -> {
+                    Customerly.runOnMain { if (token == pageToken) Customerly.onMessengerReady() }
+                    callbacks["onMessengerInitialized"]?.onMessengerInitialized()
+                }
 
                 "onMessengerLoadFailed" -> {
                     val failure = data?.toMessengerLoadFailure() ?: MessengerLoadFailure()
@@ -110,12 +117,17 @@ class JSBridge(private val showNotification: (String?, String?, Int, Int) -> Uni
                     // new one per message. Truncating to Int is safe here because
                     // the deep-link path already treats conversation ids as Int.
                     val notificationId = unreadMessage.conversation_id.toInt()
-                    showNotification(
-                        unreadMessage.account_name,
-                        unreadMessage.message,
-                        notificationId,
-                        unreadMessage.conversation_id.toInt()
-                    )
+                    Customerly.runOnMain {
+                        // The user may have logged out in the meantime.
+                        if (token == pageToken) {
+                            showNotification(
+                                unreadMessage.account_name,
+                                unreadMessage.message,
+                                notificationId,
+                                notificationId
+                            )
+                        }
+                    }
 
                     callbacks["onNewMessageReceived"]?.onNewMessageReceived(unreadMessage)
                 }

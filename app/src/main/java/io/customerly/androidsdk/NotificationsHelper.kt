@@ -15,6 +15,7 @@ class NotificationsHelper(context: Context) {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val channelId = "customerly_messages"
     private val notificationPermissionRequestCode = 1001
+    private val messageTag = "customerly_message"
 
     init {
         createNotificationChannel()
@@ -62,7 +63,13 @@ class NotificationsHelper(context: Context) {
             .setContentIntent(pendingIntent)
             .build()
 
-        notificationManager.notify(notificationId, notification)
+        notificationManager.notify(messageTag, notificationId, notification)
+    }
+
+    fun cancelMessageNotifications() {
+        notificationManager.activeNotifications
+            .filter { it.tag == messageTag }
+            .forEach { notificationManager.cancel(it.tag, it.id) }
     }
 
     private fun checkNotificationPermission() {

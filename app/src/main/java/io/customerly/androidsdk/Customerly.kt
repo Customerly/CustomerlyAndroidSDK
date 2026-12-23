@@ -37,12 +37,42 @@ object Customerly {
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
+    private const val SESSION_COOKIE_PREFIX = "customerly_"
+    private const val SESSION_COOKIE_DOMAIN = "customerly.io"
+
+    // The messenger ignores the calls made before it is initialized: they wait here.
+    @Volatile
+    private var isMessengerReady = false
+    private val pendingScripts = ArrayDeque<String>()
+
+    // WebStorage has no way to delete the localStorage of one origin: the next page does it.
+    private var shouldClearPageStorage = false
+
     fun load(context: Context, settings: CustomerlySettings) {
-        this.settings = settings
-        this.context = context
-        this.notificationsHelper = NotificationsHelper(context)
-        registerLifecycleCallback(context)
-        preloadWebView()
+        createBridge()
+        runOnMain {
+            this.context = context
+            this.notificationsHelper = NotificationsHelper(context)
+            registerLifecycleCallback(context)
+
+            val current = this.settings
+            if (current == null) {
+                this.settings = settings
+            } else if (settings.isForAnotherUserThan(current) || current.mergedWith(settings) != current) {
+                applySettings(current, settings)
+            }
+            preloadWebView()
+        }
+    }
+
+    // One bridge for every page, so the registered callbacks survive a new WebView.
+    private fun createBridge() {
+        if (jsBridge != null) return
+        jsBridge = JSBridge { title, body, notificationId, conversationId ->
+            this.notificationsHelper?.showNotification(
+                context!!, title, body, notificationId, conversationId
+            )
+        }
     }
 
     private fun registerLifecycleCallback(context: Context) {
@@ -181,15 +211,6 @@ object Customerly {
         }
 
         val webView = WebView(context!!)
-        // Reuse the bridge across setContext() so registered callbacks survive the new WebView.
-        if (jsBridge == null) {
-            jsBridge = JSBridge { title, body, notificationId, conversationId ->
-                this.notificationsHelper?.showNotification(
-                    context!!, title, body, notificationId, conversationId
-                )
-            }
-        }
-
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -323,6 +344,8 @@ object Customerly {
                     postMessage: function(message) { CustomerlyNative.postMessage("$pageToken", message); }
                   };
 
+                  if ($shouldClearPageStorage) localStorage.clear();
+
                   // Register callbacks
                   customerly.onMessengerInitialized = function() {
                     native.postMessage(JSON.stringify({type: "onMessengerInitialized"}));
@@ -442,6 +465,7 @@ object Customerly {
             MESSENGER_PAGE_URL, html, "text/html", "utf-8", null
         )
 
+        isMessengerReady = false
         initializedWebView = webView
     }
 
@@ -455,9 +479,45 @@ object Customerly {
     }
 
     private fun restartMessenger() {
-        MessengerActivity.getCurrentInstance()?.finish()
+        closeMessengerScreen()
         destroyWebView()
         preloadWebView()
+    }
+
+    private fun closeMessengerScreen() {
+        if (!MessengerActivity.isActivityRunning()) return
+        MessengerActivity.getCurrentInstance()?.finish()
+        jsBridge?.notifyChatClosed()
+    }
+
+    /**
+     * Doesn't rely on the page to end the previous session: it may still be loading, or drop
+     * the call because of its rate limits.
+     */
+    private fun startNewSession(settings: CustomerlySettings) {
+        this.settings = settings
+        pendingScripts.clear()
+        closeMessengerScreen()
+        destroyWebView()
+        clearSessionCookies()
+        shouldClearPageStorage = true
+        notificationsHelper?.cancelMessageNotifications()
+        preloadWebView()
+    }
+
+    private fun clearSessionCookies() {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.getCookie(MESSENGER_PAGE_URL).orEmpty()
+            .split(";")
+            .map { it.substringBefore("=").trim() }
+            .filter { it.startsWith(SESSION_COOKIE_PREFIX) }
+            .forEach { name ->
+                cookieManager.setCookie(
+                    MESSENGER_PAGE_URL,
+                    "$name=; Domain=$SESSION_COOKIE_DOMAIN; Path=/; Max-Age=0; Secure; SameSite=None"
+                )
+            }
+        cookieManager.flush()
     }
 
     fun getWebView(): WebView? = initializedWebView
@@ -496,33 +556,50 @@ object Customerly {
     internal fun onlyInMessengerPage(expression: String): String =
         "(location.origin === \"$MESSENGER_ORIGIN\" ? ($expression) : null)"
 
-    private fun evaluateJavascript(
-        script: String, resultCallback: ValueCallback<String>? = null
-    ) {
-        val webView = initializedWebView
-        if (webView == null) {
-            CustomerlyLog.e("Customerly is not initialized. Call load() first.")
-            return
-        }
+    internal fun runOnMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
+    }
 
-        // evaluateJavascript must be invoked on the WebView's (UI) thread. Always
-        // post so these methods are safe to call from any thread.
-        webView.post {
-            webView.evaluateJavascript(onlyInMessengerPage(script), resultCallback)
+    internal fun onMessengerReady() {
+        isMessengerReady = true
+        shouldClearPageStorage = false
+        while (pendingScripts.isNotEmpty()) {
+            evaluateNow(pendingScripts.removeFirst())
         }
     }
 
-    // `safe` is retained for source compatibility; evaluateJavascript now always
-    // posts to the WebView thread, so it no longer changes behaviour.
-    @Suppress("UNUSED_PARAMETER")
-    fun show(withoutNavigation: Boolean = false, safe: Boolean = false) {
-        if (initializedWebView == null || context == null) {
-            CustomerlyLog.e("Customerly is not initialized. Call load() first.")
+    private fun evaluateJavascript(script: String) = runOnMain {
+        when {
+            initializedWebView == null -> logNotInitialized()
+            isMessengerReady -> evaluateNow(script)
+            else -> pendingScripts.addLast(script)
+        }
+    }
+
+    private fun evaluateNow(script: String, resultCallback: ValueCallback<String>? = null) {
+        val webView = initializedWebView
+        if (webView == null) {
+            logNotInitialized()
+            resultCallback?.onReceiveValue(null)
             return
+        }
+        webView.evaluateJavascript(onlyInMessengerPage(script), resultCallback)
+    }
+
+    private fun logNotInitialized() {
+        CustomerlyLog.e("Customerly is not initialized. Call load() first.")
+    }
+
+    // `safe` is retained for source compatibility: every call already runs on the main thread.
+    @Suppress("UNUSED_PARAMETER")
+    fun show(withoutNavigation: Boolean = false, safe: Boolean = false) = runOnMain {
+        if (initializedWebView == null || context == null) {
+            return@runOnMain logNotInitialized()
         }
 
         evaluateJavascript("customerly.open()")
-        if (!withoutNavigation) {
+        // A page that is still loading already starts from the home.
+        if (!withoutNavigation && isMessengerReady) {
             evaluateJavascript("_customerly_sdk.navigate('/', true)")
         }
 
@@ -533,25 +610,19 @@ object Customerly {
         }
     }
 
-    fun hide() {
-        if (initializedWebView == null) {
-            CustomerlyLog.e("Customerly is not initialized. Call load() first.")
-            return
-        }
-
-        val context = initializedWebView?.context
-        if (context != null) {
-            val intent = Intent(context, MessengerActivity::class.java)
-            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            intent.putExtra(
-                MessengerActivity.ExtraKey.ACTION.name, MessengerActivity.Action.HIDE.name
-            )
-            context.startActivity(intent)
-        }
+    fun hide() = runOnMain {
+        val context = initializedWebView?.context ?: return@runOnMain logNotInitialized()
+        val intent = Intent(context, MessengerActivity::class.java)
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        intent.putExtra(
+            MessengerActivity.ExtraKey.ACTION.name, MessengerActivity.Action.HIDE.name
+        )
+        context.startActivity(intent)
     }
 
-    fun logout() {
-        evaluateJavascript("customerly.logout()")
+    fun logout() = runOnMain {
+        val current = settings ?: return@runOnMain logNotInitialized()
+        startNewSession(current.withoutIdentity())
     }
 
     fun event(name: String) {
@@ -568,9 +639,19 @@ object Customerly {
         evaluateJavascript("customerly.attribute(${jsString(name)}, $valueJson)")
     }
 
-    fun update(settings: CustomerlySettings) {
-        val settingsJson = serializeSettings(settings)
-        evaluateJavascript("customerly.update($settingsJson)")
+    fun update(settings: CustomerlySettings) = runOnMain {
+        val current = this.settings ?: return@runOnMain logNotInitialized()
+        applySettings(current, settings)
+    }
+
+    private fun applySettings(current: CustomerlySettings, next: CustomerlySettings) {
+        if (next.isForAnotherUserThan(current)) {
+            startNewSession(current.withoutIdentity().mergedWith(next))
+            return
+        }
+
+        this.settings = current.mergedWith(next)
+        evaluateJavascript("customerly.update(${serializeSettings(next)})")
     }
 
     fun showNewMessage(message: String) {
@@ -593,8 +674,9 @@ object Customerly {
         evaluateJavascript("customerly.registerLead(${jsString(email)}, $attributesJson)")
     }
 
-    fun back() {
-        evaluateJavascript("_customerly_sdk.back()")
+    fun back() = runOnMain {
+        // A page that is still loading has nothing to go back to.
+        if (isMessengerReady) evaluateNow("_customerly_sdk.back()") else closeMessengerScreen()
     }
 
     fun navigateToConversation(conversationId: Int) {
@@ -602,15 +684,19 @@ object Customerly {
     }
 
     fun getUnreadMessagesCount(resultCallback: ValueCallback<Int>) {
-        return evaluateJavascript("customerly.unreadMessagesCount", resultCallback = { value ->
-            resultCallback.onReceiveValue(value?.toIntOrNull() ?: 0)
-        })
+        runOnMain {
+            evaluateNow("customerly.unreadMessagesCount") { value ->
+                resultCallback.onReceiveValue(value?.toIntOrNull() ?: 0)
+            }
+        }
     }
 
     fun getUnreadConversationsCount(resultCallback: ValueCallback<Int>) {
-        return evaluateJavascript("customerly.unreadConversationsCount", resultCallback = { value ->
-            resultCallback.onReceiveValue(value?.toIntOrNull() ?: 0)
-        })
+        runOnMain {
+            evaluateNow("customerly.unreadConversationsCount") { value ->
+                resultCallback.onReceiveValue(value?.toIntOrNull() ?: 0)
+            }
+        }
     }
 
     // Callback registration methods
